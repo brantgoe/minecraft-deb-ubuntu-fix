@@ -42,7 +42,7 @@ Copy the whole block below, paste it into the Terminal, and press **Enter**:
 
 ```bash
 cd ~/Downloads
-wget https://raw.githubusercontent.com/brantgoe/minecraft-deb-ubuntu-fix/v1.0.1/install-minecraft.sh
+wget https://raw.githubusercontent.com/brantgoe/minecraft-deb-ubuntu-fix/v1.0.2/install-minecraft.sh
 chmod +x install-minecraft.sh
 ./install-minecraft.sh
 ```
@@ -84,7 +84,7 @@ If something goes wrong, see [Troubleshooting](#troubleshooting) near the bottom
 
 # 2. Grab and run the script
 cd ~/Downloads
-wget https://raw.githubusercontent.com/brantgoe/minecraft-deb-ubuntu-fix/v1.0.1/install-minecraft.sh
+wget https://raw.githubusercontent.com/brantgoe/minecraft-deb-ubuntu-fix/v1.0.2/install-minecraft.sh
 chmod +x install-minecraft.sh
 ./install-minecraft.sh              # uses ~/Downloads/Minecraft.deb
 # or point it at the file:
@@ -96,7 +96,7 @@ Then launch from your app menu, or run `minecraft-launcher`.
 ## What it does
 
 1. **Installs Java first.** The `.deb` depends on `default-jre`, but a fresh system has none, so the install aborts before it starts. The script installs `default-jre` up front. *(If you already have any JRE/JDK, it's left alone.)*
-2. **Repairs stale dependency names.** It simulates the install (`apt-get install -s`), reads back exactly which dependencies apt calls *"not installable"*, finds the current package that satisfies each, rewrites them in a repacked copy of the `.deb`, and installs that. Your original download is never modified.
+2. **Repairs stale dependency names.** It simulates the install (`apt-get install -s`), reads back exactly which dependencies apt calls *"not installable"*, finds the current package that satisfies each, rewrites them in a repacked copy of the `.deb`, and installs that. Your original download is never modified. apt's messages are read in English whatever language your system is set to, and apt's own success/failure verdict is checked before anything is installed.
 3. **Verifies** that `minecraft-launcher` landed on your `PATH`.
 
 If a stale dependency can't be matched to any current package, the script **stops and tells you** rather than installing something broken.
@@ -160,7 +160,20 @@ Remember: typing shows nothing on screen (no dots). Type carefully and press Ent
 This was a bug in v1.0.0 of the script: on systems where the repair *succeeded*, it
 silently quit at this step instead of continuing to the install. Nothing was changed
 on your system. Close that terminal window, re-download the script (Step 3 — it now
-fetches the fixed v1.0.1), and run it again.
+fetches a fixed version), and run it again.
+
+**Everything says `OK`, then the install fails with `libgdk-pixbuf2.0-0 … not installable`**
+This was a bug in v1.0.1 and earlier on computers set to a language other than
+English ([#1](https://github.com/brantgoe/minecraft-deb-ubuntu-fix/issues/1)). The
+script looked for apt's *English* error text, so when apt answered in another language
+(e.g. Spanish: `Depende: libgdk-pixbuf2.0-0 (>= 2.22.0) pero no es instalable`) it missed
+the problem, printed `OK`, and went straight to an install that couldn't work. Nothing
+was installed. Re-download the script (Step 3 — it now fetches v1.0.2) and run it again.
+
+If you must use an older copy of the script, run it with English apt messages instead:
+```bash
+LC_ALL=C ./install-minecraft.sh
+```
 
 **Anything else**
 Copy the red `ERR` message and open an issue (see below) — include your Ubuntu version, which you can get with:

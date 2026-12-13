@@ -66,10 +66,15 @@ fi
 # Escape a package name for use inside a POSIX ERE / sed pattern (dots, plus).
 ere_escape() { sed -E 's/[.[\*+?(){}|^$]/\\&/g' <<<"$1"; }
 
+# apt translates its messages, so on a non-English system the English patterns
+# below never match (Spanish prints "Depende: ... pero no es instalable" and
+# "Candidato:"). Run every apt command whose output we parse untranslated.
+apt_c() { LC_ALL=C LANGUAGE='' "$@"; }
+
 # Is a package name installed OR installable from configured repos?
 installable() {
     local p="$1" pol
-    pol="$(apt-cache policy "$p" 2>/dev/null)" || return 1
+    pol="$(apt_c apt-cache policy "$p" 2>/dev/null)" || return 1
     [[ -z "$pol" ]] && return 1
     grep -q 'Candidate:' <<<"$pol" && ! grep -q 'Candidate: (none)' <<<"$pol"
 }
@@ -92,15 +97,34 @@ find_replacement() {
     return 1
 }
 
-# List deps apt reports as "not installable" for a given .deb (simulated).
-# `|| true`: under pipefail an empty grep (no bad deps — the success case) or
-# apt's nonzero exit on an unsatisfiable set would otherwise abort via set -e.
+# Simulate installing a .deb (no root needed, changes nothing). Sets SIM_OUT to
+# apt's output and SIM_OK=1 only if apt says the install would succeed. apt's
+# exit status is the ground truth; parsing SIM_OUT only tells us WHAT to fix,
+# so a message we fail to parse can never be mistaken for success.
+SIM_OUT=""; SIM_OK=0
+simulate_install() {
+    if SIM_OUT="$(apt_c apt-get install -s "$1" 2>&1)"; then
+        SIM_OK=1
+    else
+        SIM_OK=0
+    fi
+}
+
+# Deps the last simulation reported as "not installable".
+# `|| true`: under pipefail an empty grep (no bad deps) would abort via set -e.
 unsatisfiable_deps() {
-    apt-get install -s "$1" 2>&1 \
-        | grep -iE 'Depends:.*not installable' \
+    grep -iE 'Depends:.*not installable' <<<"$SIM_OUT" \
         | sed -E 's/.*Depends:[[:space:]]*([^ ]+).*/\1/' \
         | sort -u \
         || true
+}
+
+# Abort with the tail of apt's own explanation attached for the bug report.
+die_apt() {
+    die "$1 Nothing was installed.
+    apt said:
+$(tail -n 15 <<<"$SIM_OUT" | sed 's/^/      /')
+    Please open an issue with your Ubuntu version (cat /etc/os-release) and this output."
 }
 
 # --- keep sudo warm -----------------------------------------------------
@@ -108,9 +132,11 @@ sudo -v
 ( while true; do sudo -n true; sleep 60; kill -0 "$$" || exit; done 2>/dev/null ) &
 KEEPALIVE_PID=$!
 WORK=""
+# Must not end on a failed test: bash exits with the EXIT trap's status, so a
+# trailing `[[ -n "$WORK" ]] && ...` made a successful no-repack run exit 1.
 cleanup() {
     kill "$KEEPALIVE_PID" 2>/dev/null || true
-    [[ -n "$WORK" && -d "$WORK" ]] && rm -rf "$WORK"
+    if [[ -n "$WORK" && -d "$WORK" ]]; then rm -rf "$WORK"; fi
 }
 trap cleanup EXIT
 
@@ -126,10 +152,13 @@ fi
 
 # --- 2/4 Detect stale dependency names ----------------------------------
 log "2/4 Checking dependencies"
-mapfile -t BAD < <(unsatisfiable_deps "$DEB")
+simulate_install "$DEB"
+mapfile -t BAD < <(unsatisfiable_deps)
 
 INSTALL_DEB="$DEB"
 if [[ ${#BAD[@]} -eq 0 ]]; then
+    [[ $SIM_OK -eq 1 ]] \
+        || die_apt "apt can't install this package, and didn't name a missing dependency this script can fix."
     ok "all dependencies satisfiable — no repack needed"
 else
     declare -A MAP=()
@@ -167,11 +196,10 @@ fi
 
 # --- Safety net: confirm nothing is still unmet before touching the system ---
 log "Confirming dependencies resolve"
-REMAIN="$(unsatisfiable_deps "$INSTALL_DEB")"
-if [[ -n "$REMAIN" ]]; then
-    die "Dependencies still unmet after patching: $(echo "$REMAIN" | tr '\n' ' ')
-    This is unexpected — nothing was installed. Please open an issue with your
-    Ubuntu version (cat /etc/os-release) and the output above."
+simulate_install "$INSTALL_DEB"
+if [[ $SIM_OK -ne 1 ]]; then
+    REMAIN="$(unsatisfiable_deps | tr '\n' ' ')"
+    die_apt "Dependencies still unmet after patching${REMAIN:+: ${REMAIN% }}. This is unexpected."
 fi
 ok "all dependencies resolve — safe to install"
 
